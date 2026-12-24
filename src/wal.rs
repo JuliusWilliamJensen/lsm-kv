@@ -2,6 +2,7 @@ use std::fs::{File, OpenOptions};
 use std::io::{self, BufWriter, Read, Seek, SeekFrom, Write};
 use std::path::Path;
 
+use crate::crc::Crc32;
 use crate::memtable::Memtable;
 
 // Record layout: crc32 (u32 le) | len (u32 le) | payload
@@ -104,29 +105,6 @@ fn read_record(buf: &[u8], pos: usize) -> Option<(u8, &[u8], &[u8], usize)> {
     Some((payload[0], key, &payload[5 + key_len..], pos + 8 + len))
 }
 
-// Plain bitwise CRC-32 (IEEE). Slow, but not worth a dependency yet.
-struct Crc32(u32);
-
-impl Crc32 {
-    fn new() -> Self {
-        Self(!0)
-    }
-
-    fn update(&mut self, data: &[u8]) {
-        for &b in data {
-            self.0 ^= b as u32;
-            for _ in 0..8 {
-                let mask = (self.0 & 1).wrapping_neg();
-                self.0 = (self.0 >> 1) ^ (0xEDB8_8320 & mask);
-            }
-        }
-    }
-
-    fn finish(&self) -> u32 {
-        !self.0
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -136,13 +114,6 @@ mod tests {
         let p = std::env::temp_dir().join(format!("lsm-kv-{}-{}.log", std::process::id(), name));
         let _ = std::fs::remove_file(&p);
         p
-    }
-
-    #[test]
-    fn crc_check_value() {
-        let mut c = Crc32::new();
-        c.update(b"123456789");
-        assert_eq!(c.finish(), 0xCBF4_3926);
     }
 
     #[test]
