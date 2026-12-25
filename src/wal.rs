@@ -69,6 +69,13 @@ impl Wal {
         self.out.flush()?;
         self.out.get_ref().sync_data()
     }
+
+    /// Drops all records. Only safe once they are stored somewhere else.
+    pub fn clear(&mut self) -> io::Result<()> {
+        self.out.seek(SeekFrom::Start(0))?;
+        self.out.get_ref().set_len(0)?;
+        self.out.get_ref().sync_all()
+    }
 }
 
 /// Returns the memtable and the length of the valid prefix. A torn or corrupt
