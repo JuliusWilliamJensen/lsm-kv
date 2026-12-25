@@ -63,7 +63,8 @@ impl SsTable {
         out.flush()?;
         out.get_ref().sync_all()?;
         drop(out);
-        fs::rename(&tmp, path)
+        fs::rename(&tmp, path)?;
+        sync_parent(path)
     }
 
     pub fn open(path: &Path) -> io::Result<Self> {
@@ -113,6 +114,21 @@ impl SsTable {
             _ => Err(corrupt("unknown record kind")),
         }
     }
+}
+
+// The rename itself is only durable once the directory is synced.
+#[cfg(unix)]
+fn sync_parent(path: &Path) -> io::Result<()> {
+    match path.parent() {
+        Some(dir) if !dir.as_os_str().is_empty() => File::open(dir)?.sync_all(),
+        _ => File::open(".")?.sync_all(),
+    }
+}
+
+// std can't open directories on Windows, so this relies on the NTFS journal.
+#[cfg(not(unix))]
+fn sync_parent(_path: &Path) -> io::Result<()> {
+    Ok(())
 }
 
 fn parse_index(mut buf: &[u8]) -> Option<Vec<IndexEntry>> {
