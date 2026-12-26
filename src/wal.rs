@@ -13,6 +13,7 @@ const DELETE: u8 = 2;
 
 pub struct Wal {
     out: BufWriter<File>,
+    len: u64,
 }
 
 impl Wal {
@@ -37,7 +38,8 @@ impl Wal {
         file.seek(SeekFrom::Start(valid as u64))?;
 
         let out = BufWriter::new(file);
-        Ok((Self { out }, mem))
+        let len = valid as u64;
+        Ok((Self { out, len }, mem))
     }
 
     pub fn put(&mut self, key: &[u8], value: &[u8]) -> io::Result<()> {
@@ -62,7 +64,14 @@ impl Wal {
 
         self.out.write_all(&crc.finish().to_le_bytes())?;
         self.out.write_all(&len)?;
-        self.out.write_all(&payload)
+        self.out.write_all(&payload)?;
+        self.len += 8 + payload.len() as u64;
+        Ok(())
+    }
+
+    /// Log size in bytes.
+    pub fn size(&self) -> u64 {
+        self.len
     }
 
     pub fn sync(&mut self) -> io::Result<()> {
@@ -74,6 +83,7 @@ impl Wal {
     pub fn clear(&mut self) -> io::Result<()> {
         self.out.seek(SeekFrom::Start(0))?;
         self.out.get_ref().set_len(0)?;
+        self.len = 0;
         self.out.get_ref().sync_all()
     }
 }
@@ -181,6 +191,25 @@ mod tests {
         let (_, mem) = Wal::open(&path).unwrap();
         assert_eq!(mem.len(), 2);
         assert_eq!(mem.get(b"b"), Some(&Some(b"2".to_vec())));
+        std::fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
+    fn size_matches_the_file() {
+        let path = temp_log("size");
+        let (mut wal, _) = Wal::open(&path).unwrap();
+        wal.put(b"key", b"value").unwrap();
+        wal.delete(b"key").unwrap();
+        wal.sync().unwrap();
+        let on_disk = std::fs::metadata(&path).unwrap().len();
+        assert_eq!(wal.size(), on_disk);
+        drop(wal);
+
+        let (mut wal, _) = Wal::open(&path).unwrap();
+        assert_eq!(wal.size(), on_disk);
+        wal.clear().unwrap();
+        assert_eq!(wal.size(), 0);
+        drop(wal);
         std::fs::remove_file(&path).unwrap();
     }
 

@@ -7,6 +7,8 @@ use crate::sstable::SsTable;
 use crate::wal::Wal;
 
 const FLUSH_AT: usize = 4 * 1024 * 1024;
+// Overwriting the same keys grows the log but not the memtable.
+const MAX_LOG_FACTOR: u64 = 4;
 
 pub struct Db {
     dir: PathBuf,
@@ -56,9 +58,9 @@ impl Db {
         self.flush_if_full()
     }
 
-    // TODO: look at the log size too, overwriting one key never fills the memtable.
     fn flush_if_full(&mut self) -> io::Result<()> {
-        if self.mem.size() < self.flush_at {
+        let max_log = self.flush_at as u64 * MAX_LOG_FACTOR;
+        if self.mem.size() < self.flush_at && self.wal.size() < max_log {
             return Ok(());
         }
         self.flush()
@@ -170,6 +172,20 @@ mod tests {
         assert_eq!(db.get(b"a").unwrap(), Some(b"123".to_vec()));
         assert_eq!(db.get(b"b").unwrap(), Some(b"456".to_vec()));
         assert_eq!(db.get(b"c").unwrap(), Some(b"7".to_vec()));
+        drop(db);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn overwriting_one_key_does_not_grow_the_log_forever() {
+        let dir = temp_dir("overwrite");
+        let mut db = Db::open_with(&dir, 100).unwrap();
+        for i in 0..100u8 {
+            db.put(b"k", &[i]).unwrap();
+        }
+        assert!(table_count(&dir) > 0);
+        assert!(fs::metadata(dir.join("wal.log")).unwrap().len() < 400);
+        assert_eq!(db.get(b"k").unwrap(), Some(vec![99]));
         drop(db);
         fs::remove_dir_all(&dir).unwrap();
     }
